@@ -95,6 +95,29 @@ export function visibleModels(providers: Provider[]) {
     ),
   ].sort();
 }
+// Only display fields are needed on the overview. In particular, keep alias prompts out of the map.
+export async function routeConfig(env: Env) {
+  const [people, providers, keys] = await env.DB.batch<Record<string, unknown>>([
+    sql(env, 'SELECT id,login,enabled FROM users ORDER BY role,login'),
+    sql(env, 'SELECT id,name,priority,enabled,models,aliases FROM providers ORDER BY priority,name'),
+    sql(env, 'SELECT id,provider,label,hint,enabled,available,issue FROM credentials ORDER BY rowid'),
+  ]);
+  return {
+    users: people.results,
+    providers: providers.results.map((row) => {
+      const p = row as unknown as Provider;
+      return {
+        id: p.id,
+        name: p.name,
+        enabled: p.enabled,
+        priority: p.priority,
+        models: modelList(p),
+        aliases: aliases(p).map(({ id, model }) => ({ id, model })),
+        keys: keys.results.filter((key) => key.provider === p.id),
+      };
+    }),
+  };
+}
 export async function dashboard(env: Env) {
   const providers = await rows<Provider>(env, 'SELECT * FROM providers ORDER BY priority,name');
   const keys = await rows(

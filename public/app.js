@@ -1,3 +1,5 @@
+import { mountRouteMap } from './route-map.js';
+
 const $ = (s, el = document) => el.querySelector(s);
 const root = $('#root'),
   modal = $('dialog'),
@@ -35,6 +37,8 @@ const svg = {
   trash: 'M3 6h18m-16 0 1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7',
   edit: 'm4 16 13-13 4 4L8 20l-5 1zM14 6l4 4',
   routes: 'M3 4h7v6H3zM14 14h7v6h-7zM6 10v7h8M10 7h8v7',
+  expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+  shrink: 'M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5',
 };
 const icon = (name) =>
   `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="${svg[name]}"/></svg>`;
@@ -146,7 +150,10 @@ const quota = () =>
   state.user.quota
     ? `${num(state.stats.find((d) => d.day === state.today)?.calls)} / ${num(state.user.quota)}`
     : 'Без лимита';
+let unmountMap, focusProvider;
 function layout() {
+  unmountMap?.();
+  unmountMap = null;
   const u = state.user,
     owner = u.role === 'admin';
   root.innerHTML = `<aside>${brand}<nav><h3>Кабинет</h3>${nav(main)}${owner ? '<h3>Администрирование</h3>' + nav(admin) : ''}</nav>
@@ -155,6 +162,24 @@ function layout() {
     <div class="quota">Сегодня <b>${quota()}</b></div><a href="#user" class="profile"><span class="avatar">${esc(u.login[0].toUpperCase())}</span><span>${cell(u.login, owner ? 'Администратор' : 'Пользователь')}</span></a></div></header>
     <article>${content()}</article></main>`;
   document.title = `${pages[page]} · Gazyava API`;
+  const map = $('.route-map');
+  if (map)
+    unmountMap = mountRouteMap(map, {
+      api,
+      esc,
+      icon,
+      showRoute,
+      openProvider(id) {
+        focusProvider = id;
+        location.hash = 'providers';
+      },
+    });
+  if (page === 'providers' && focusProvider) {
+    $(`[data-a="provider"][data-id="${CSS.escape(focusProvider)}"]`)
+      ?.closest('section')
+      .scrollIntoView({ block: 'start' });
+  }
+  focusProvider = null;
 }
 async function render() {
   if (!session?.user) return;
@@ -183,6 +208,8 @@ async function boot() {
   sequence++;
   session = await api('session');
   if (!session.user) {
+    unmountMap?.();
+    unmountMap = null;
     state = detail = null;
     login();
     return;
@@ -223,8 +250,9 @@ function content() {
       .map(([label, n]) => `<div>${label}<strong>${num(n)}</strong></div>`)
       .join('')}</div>
       <a href="#keys" class="glass">${icon('keys')}Ключи API · ${keys.length}${icon('arrow')}</a></div>
+      ${user.role === 'admin' ? '<section class="route-map" aria-label="Карта маршрутов"></section>' : ''}
       ${panel('Подключение к API', 'link', `<p>Base URL для OpenAI-совместимого клиента</p>${endpoint()}`, button('key', 'Создать ключ', 'plus', 'primary'))}
-      ${user.role === 'admin' && !models.length ? panel('Настройка маршрутов', 'providers', '<p>Добавьте провайдера и его ключ, затем загрузите модели.</p>', '<a class="btn" href="#providers">Провайдеры →</a>') : ''}${stats(period)}`;
+      ${stats(period)}`;
   }
   if (page === 'stats') return stats(period);
   if (page === 'models')
@@ -514,6 +542,19 @@ function addKeys(p) {
     'Добавить'
   );
 }
+function showRoute(r) {
+  dialog(
+    'Маршрут запроса',
+    `<p>${esc(r.login)} → ${esc(r.model)} · ${esc(r.endpoint)}</p>
+     <p>${date(r.started / 1000)} · HTTP ${esc(r.status)} · ${num(r.duration)} мс</p>` +
+      JSON.parse(r.attempts)
+        .map(
+          (t) =>
+            `<div class="attempt">${cell(t.provider, t.key + ' ••••' + t.hint)}${icon('arrow')}<code>${esc(t.model)}</code>${tag(t.issue || 'HTTP ' + t.status, !t.issue)}<small>${num(t.ms)} мс</small></div>`
+        )
+        .join('')
+  );
+}
 async function handle(btn) {
   const { a, id } = btn.dataset;
   if (a === 'copy') {
@@ -596,19 +637,7 @@ async function handle(btn) {
       (d) => mutate(a, { id, quota: +d.quota, enabled: !!d.enabled })
     );
   }
-  if (a === 'route') {
-    const r = detail.find((v) => v.id === id);
-    return dialog(
-      'Маршрут запроса',
-      `<p>${esc(r.login)} → ${esc(r.model)} · ${esc(r.endpoint)}</p>` +
-        JSON.parse(r.attempts)
-          .map(
-            (t) =>
-              `<div class="attempt">${cell(t.provider, t.key + ' ••••' + t.hint)}${icon('arrow')}<code>${esc(t.model)}</code>${tag(t.issue || 'HTTP ' + t.status, !t.issue)}<small>${num(t.ms)} мс</small></div>`
-          )
-          .join('')
-    );
-  }
+  if (a === 'route') return showRoute(detail.find((v) => v.id === id));
   const p = Array.isArray(detail)
     ? detail.find((v) => v.id === id || v.keys?.some((k) => k.id === id))
     : null;

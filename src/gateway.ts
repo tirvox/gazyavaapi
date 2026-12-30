@@ -4,6 +4,8 @@ import { aliases, modelID, modelList, online, unlock, visibleModels } from './pr
 import type { Alias, Credential, Provider } from './providers.ts';
 
 type Attempt = {
+  providerId: string;
+  keyId: string;
   provider: string;
   key: string;
   hint: string;
@@ -178,6 +180,8 @@ export async function gateway(env: Env, req: Request, ctx: ExecutionContext, pat
         controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 180000);
       const attempt = {
+        providerId: p.id,
+        keyId: key.id,
         provider: p.name,
         key: key.label,
         hint: key.hint,

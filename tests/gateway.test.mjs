@@ -115,7 +115,7 @@ test('single-use invite under concurrency, member role, account isolation', asyn
   member = (await get('state', user)).user;
   assert.equal(member.role, 'user');
   assert.equal(member.quota, 3);
-  for (const path of ['providers', 'members', 'history?all=1']) await get(path, user, 403);
+  for (const path of ['providers', 'members', 'history?all=1', 'route-config']) await get(path, user, 403);
   for (const action of ['invite', 'member', 'provider', 'addKeys', 'balance', 'sync'])
     await post(action, {}, user, 403);
   personal = (await post('key', { label: 'client' }, user)).data.key;
@@ -188,6 +188,34 @@ test('401 → 429 → 503 → SSE, prefix, privacy and usage', async () => {
   assert.equal(mine.output, 7);
   assert.ok(!mine.attempts);
   assert.equal((await get('history', admin)).length, 0);
+});
+test('admin map links attempts to masked credentials without exposing prompts or secrets', async () => {
+  await get('route-config', {}, 401);
+  const config = await get('route-config', admin);
+  assert.deepEqual(
+    config.users.map((u) => u.login),
+    ['tirvox', member.login]
+  );
+  assert.deepEqual(
+    config.providers.map((p) => p.id),
+    [first, second]
+  );
+  const [p, q] = config.providers;
+  assert.deepEqual(p.aliases, [{ id: 'alias', model: 'test-model' }]);
+  assert.ok(!/Prefix|secret|password|fingerprint|digest|https:/.test(JSON.stringify(config)));
+  const [r] = await get('history?all=1', admin);
+  assert.equal(r.owner, member.id);
+  assert.equal(r.model, 'alias');
+  const attempts = JSON.parse(r.attempts);
+  assert.deepEqual(
+    attempts.map((t) => t.providerId),
+    [first, first, first, second]
+  );
+  assert.deepEqual(
+    attempts.map((t) => t.keyId),
+    [...p.keys, q.keys[0]].map((k) => k.id)
+  );
+  assert.ok(attempts.every((t) => t.model === 'test-model'));
 });
 test('cooldown, rotation, chat and atomic last daily slot', async () => {
   await call('/v1/chat/completions', { model: 'alias', messages: [] }, client);

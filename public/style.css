@@ -649,6 +649,7 @@ dialog {
 }
 .attempt {
   padding: 12px;
+  overflow-wrap: anywhere;
   background: var(--input);
   border-radius: 10px;
   margin: 0;

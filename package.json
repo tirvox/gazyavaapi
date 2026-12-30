@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "node scripts/init-local.mjs && wrangler d1 migrations apply DB --local && wrangler dev --ip 127.0.0.1 --port 8790",
-    "test": "tsc && node --check public/app.js && node --test tests/*.test.mjs && wrangler deploy --dry-run",
+    "test": "tsc && node --check public/app.js && node --check public/route-map.js && node --test tests/*.test.mjs && wrangler deploy --dry-run",
     "migrate": "wrangler d1 migrations apply DB --remote",
     "deploy": "npm run migrate && wrangler deploy"
   },

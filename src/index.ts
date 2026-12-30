@@ -1,7 +1,7 @@
 import { ApiError, check, json, readJSON, rows, sql, today } from './common.ts';
 import type { Env, User } from './common.ts';
 import { account, authenticate, members, session } from './accounts.ts';
-import { admin, dashboard, online, scheduled, visibleModels } from './providers.ts';
+import { admin, dashboard, online, routeConfig, scheduled, visibleModels } from './providers.ts';
 import { gateway } from './gateway.ts';
 
 async function state(env: Env, user: User) {
@@ -42,7 +42,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
         return json(
           await rows(
             env,
-            `SELECT requests.*,login FROM requests JOIN users ON owner=users.id ORDER BY started DESC LIMIT 50`
+            `SELECT requests.*,login FROM requests JOIN users ON owner=users.id ORDER BY started DESC, requests.rowid DESC LIMIT 50`
           )
         );
       }
@@ -56,6 +56,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
       );
     }
     check(user.role === 'admin', 'Доступ только для администратора', 403);
+    if (action === 'route-config') return json(await routeConfig(env));
     if (action === 'members') return json(await members(env));
     if (action === 'providers') return json(await dashboard(env));
     throw new ApiError(404, 'Раздел не найден');
