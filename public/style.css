@@ -654,6 +654,19 @@ dialog {
   border-radius: 10px;
   margin: 0;
 }
+.route-timing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.route-timing dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
 .attempt code {
   flex: 1;
 }

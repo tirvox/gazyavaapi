@@ -12,6 +12,13 @@ const setup = random(),
 const origin = 'https://gateway.example.org';
 const calls = [];
 let mf, db;
+const sent = [];
+const frames = [
+  ': ping\n\n',
+  'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n',
+  ...Array.from({ length: 10 }, (_, i) => `data: {"choices":[{"delta":{"content":"я${i}"}}]}\n\n`),
+  'data: {"usage":{"completion_tokens":10}}\n\ndata: [DONE]\n\n',
+];
 async function mockProvider(request) {
   const url = new URL(request.url);
   const index = upstream.indexOf(request.headers.get('authorization')?.slice(7));
@@ -22,6 +29,23 @@ async function mockProvider(request) {
   const body = await request.json();
   calls.push({ index, body, url: url.pathname, host: url.hostname, cookie: request.headers.get('cookie') });
   if (index < 3) return new Response(upstream[index], { status: [401, 429, 503][index] });
+  if (body.stream && body.user === 'paced')
+    return new Response(
+      new ReadableStream({
+        async start(controller) {
+          for (const frame of frames) {
+            await new Promise((r) => setTimeout(r, 40));
+            sent.push(Date.now());
+            const bytes = new TextEncoder().encode(frame);
+            const split = bytes.indexOf(0xd1) + 1;
+            if (split) controller.enqueue(bytes.slice(0, split));
+            controller.enqueue(bytes.slice(split));
+          }
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
   if (body.stream)
     return new Response(
       'data: {"delta":"тест"}\n\ndata: {"response":{"usage":{"input_tokens":3,"output_tokens":7}}}\n\ndata: [DONE]\n\n',
@@ -237,6 +261,59 @@ test('cooldown, rotation, chat and atomic last daily slot', async () => {
   }
   const [stats] = (await get('state', user)).stats;
   assert.deepEqual([stats.calls, stats.ok, stats.input, stats.output], [3, 3, 13, 23]);
+});
+test('paced SSE reaches the client before completion and preserves UTF-8', async () => {
+  const auth = bearer((await post('key', { label: 'paced' }, admin)).data.key);
+  const start = Date.now();
+  const res = await mf.dispatchFetch(origin + '/v1/chat/completions', {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ model: 'test-model', stream: true, user: 'paced' }),
+  });
+  assert.equal(res.status, 200);
+  const headers = Date.now() - start,
+    reader = res.body.getReader(),
+    decoder = new TextDecoder(),
+    received = [];
+  let text = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    while (received.length < frames.length && text.includes(frames.slice(0, received.length + 1).join('')))
+      received.push(Date.now());
+  }
+  const total = Date.now() - start;
+  await res.waitUntil?.();
+  assert.equal(text, frames.join(''));
+  assert.ok(received[2] < sent.at(-1));
+  const gaps = (a) => a.slice(3, 12).map((t, i) => t - a[i + 2]);
+  console.log({
+    headers,
+    first: received[0] - start,
+    text: received[2] - start,
+    total,
+    source: gaps(sent),
+    client: gaps(received),
+    maxLag: Math.max(...received.map((t, i) => t - sent[i])),
+  });
+  const [row] = await get('history?all=1', admin);
+  assert.equal(row.output, 10);
+  const attempt = JSON.parse(row.attempts).at(-1);
+  assert.ok(attempt.offsetMs <= attempt.firstByteMs);
+  assert.ok(attempt.firstByteMs < attempt.firstTextMs);
+  assert.ok(attempt.streamMs > 0 && attempt.firstTextMs + attempt.streamMs <= row.duration);
+  assert.ok(!row.attempts.includes('я0'));
+  await post('revoke', { id: (await get('state', admin)).keys.find((k) => k.label === 'paced').id }, admin);
+});
+test('paused direct model still takes precedence over another provider alias', async () => {
+  const auth = bearer((await post('key', { label: 'precedence' }, admin)).data.key);
+  await db.prepare(`UPDATE providers SET models='["alias"]' WHERE id=?`).bind(first).run();
+  try {
+    await call('/v1/responses', { model: 'alias' }, auth, 503);
+  } finally {
+    await db.prepare(`UPDATE providers SET models='["test-model","other"]' WHERE id=?`).bind(first).run();
+  }
 });
 test('disable user, invalidate sessions, reopen, revoke API key, change password', async () => {
   await post('member', { id: member.id, quota: 10, enabled: false }, admin);

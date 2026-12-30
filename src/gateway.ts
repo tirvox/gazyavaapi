@@ -1,6 +1,6 @@
 import { ApiError, check, hash, json, now, readJSON, rows, sql, today, uuid } from './common.ts';
 import type { Env, Form, User } from './common.ts';
-import { aliases, modelID, modelList, online, unlock, visibleModels } from './providers.ts';
+import { modelID, online, unlock, visibleModels } from './providers.ts';
 import type { Alias, Credential, Provider } from './providers.ts';
 
 type Attempt = {
@@ -12,6 +12,10 @@ type Attempt = {
   model: string;
   status: number;
   ms: number;
+  offsetMs: number;
+  firstByteMs?: number;
+  firstTextMs?: number;
+  streamMs?: number;
   issue: string;
 };
 const endpoints = [
@@ -51,25 +55,57 @@ function remap(body: Form, path: string, mapping?: Alias) {
   }
   return result;
 }
-function match(providers: Provider[], model: string) {
-  const direct = providers.filter((p) => modelList(p).includes(model));
-  if (direct.length) return direct.map((p) => ({ p, mapping: undefined }));
-  return providers.flatMap((p) => {
-    const mapping = aliases(p).find((a) => a.id === model && modelList(p).includes(a.model));
-    return mapping ? [{ p, mapping }] : [];
-  });
+async function routes(env: Env, model: string) {
+  // Keep paused direct matches: a same-named alias must never take their place.
+  const options = await rows<
+    Pick<Provider, 'id' | 'name' | 'base'> & { mapping: string | null; pool: string }
+  >(
+    env,
+    `
+    WITH candidates AS MATERIALIZED (
+      SELECT p.id,p.name,p.base,p.priority,
+        EXISTS(SELECT 1 FROM json_each(p.models) WHERE value=?1) AS direct,
+        (SELECT a.value FROM json_each(p.aliases) a WHERE json_extract(a.value,'$.id')=?1
+          AND json_extract(a.value,'$.model') IN (SELECT value FROM json_each(p.models)) LIMIT 1) AS alias
+      FROM providers p WHERE p.enabled=1 AND EXISTS(
+        SELECT 1 FROM credentials WHERE provider=p.id AND enabled=1)
+    )
+    SELECT p.id,p.name,p.base,CASE WHEN direct=0 THEN alias END AS mapping,
+      (SELECT json_group_array(json_object('id',id,'label',label,'hint',hint,'secret',secret)) FROM (
+        SELECT id,label,hint,secret FROM credentials WHERE provider=p.id AND enabled=1
+          AND available<=unixepoch() ORDER BY used,rowid LIMIT 20)) AS pool
+    FROM candidates p WHERE direct=1 OR (alias IS NOT NULL AND NOT EXISTS(
+      SELECT 1 FROM candidates WHERE direct=1)) ORDER BY priority,name`,
+    model
+  );
+  return options.map((p) => ({
+    p,
+    mapping: p.mapping ? (JSON.parse(p.mapping) as Alias) : undefined,
+    keys: JSON.parse(p.pool) as Omit<Credential, 'provider'>[],
+  }));
 }
 // Inspect only short usage records while passing every byte straight through, including SSE.
 class Meter {
+  firstByte?: number;
+  firstText?: number;
   input: number | null = null;
   output: number | null = null;
   decoder = new TextDecoder();
   buffer = '';
   skip = false;
   parse(data: string) {
-    if (!data.includes('"usage"')) return;
+    if (!data.includes('"usage"') && (this.firstText !== undefined || !/"(?:delta|text)"/.test(data))) return;
     try {
       const obj = JSON.parse(data);
+      if (this.firstText === undefined) {
+        const choice = obj.choices?.[0];
+        const text =
+          choice?.delta?.content ??
+          choice?.text ??
+          obj.delta?.text ??
+          (obj.type === 'response.output_text.delta' ? obj.delta : undefined);
+        if (typeof text === 'string' && text.length) this.firstText = Date.now();
+      }
       const usage = obj.usage || obj.response?.usage || obj.message?.usage;
       if (!usage) return;
       const a = usage.input_tokens ?? usage.prompt_tokens,
@@ -81,6 +117,8 @@ class Meter {
     }
   }
   feed(chunk: Uint8Array | undefined, sse: boolean) {
+    if (chunk?.length) this.firstByte ??= Date.now();
+    if (!sse && this.skip) return;
     const text = this.decoder.decode(chunk, { stream: !!chunk });
     if (!sse) {
       if (!this.skip) this.buffer += text;
@@ -107,6 +145,7 @@ class Meter {
 }
 
 export async function gateway(env: Env, req: Request, ctx: ExecutionContext, path: string) {
+  const started = Date.now();
   const user = await principal(env, req);
   if (req.method === 'GET' && path === '/v1/models') {
     const models = visibleModels(await online(env));
@@ -118,18 +157,15 @@ export async function gateway(env: Env, req: Request, ctx: ExecutionContext, pat
   check(req.method === 'POST' && endpoints.includes(path), 'Неизвестный путь API', 404);
   const body = await readJSON(req, 8 * 1024 * 1024),
     model = modelID(body.model);
-  const options = match(await online(env), model);
+  const options = await routes(env, model);
   check(options.length, 'Модель недоступна', 404);
   for (const option of options) if (option.mapping) remap(body, path, option.mapping);
-  const keys = await rows<Credential>(
-    env,
-    `SELECT id,label,hint,provider,secret FROM credentials
-    WHERE provider IN (SELECT value FROM json_each(?)) AND enabled=1 AND available<=unixepoch() ORDER BY used,rowid`,
-    JSON.stringify(options.map((o) => o.p.id))
+  check(
+    options.some((o) => o.keys.length),
+    'Все ключи временно на паузе',
+    503
   );
-  check(keys.length, 'Все ключи временно на паузе', 503);
   const day = today(),
-    started = Date.now(),
     attempts: Attempt[] = [],
     meter = new Meter();
   // One reservation per incoming request, even during concurrent use of several personal keys.
@@ -172,14 +208,16 @@ export async function gateway(env: Env, req: Request, ctx: ExecutionContext, pat
     ]);
   }
   let status = 502;
-  loop: for (const { p, mapping } of options) {
+  loop: for (const { p, mapping, keys } of options) {
+    if (!keys.length) continue;
     const payload = JSON.stringify(remap(body, path, mapping));
-    for (const key of keys.filter((k) => k.provider === p.id)) {
+    for (const key of keys) {
       if (attempts.length >= 20) break loop;
       const start = Date.now(),
         controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 180000);
-      const attempt = {
+      const attempt: Attempt = {
+        offsetMs: start - started,
         providerId: p.id,
         keyId: key.id,
         provider: p.name,
@@ -238,10 +276,19 @@ export async function gateway(env: Env, req: Request, ctx: ExecutionContext, pat
             meter.feed(undefined, sse);
           },
         });
+        const finish = (code: number) => {
+          if (meter.firstByte !== undefined) attempt.firstByteMs = meter.firstByte - started;
+          if (sse && meter.firstText !== undefined) {
+            attempt.firstTextMs = meter.firstText - started;
+            attempt.streamMs = Date.now() - meter.firstText;
+          }
+          if (code !== 200) attempt.issue = 'Передача прервана';
+          return record(code);
+        };
         ctx.waitUntil(
           res.body.pipeTo(stream.writable).then(
-            () => record(200),
-            () => record(502)
+            () => finish(200),
+            () => finish(502)
           )
         );
         return new Response(stream.readable, {

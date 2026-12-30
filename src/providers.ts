@@ -185,7 +185,11 @@ async function save(env: Env, data: Form) {
   );
   return json({ id });
 }
-export async function unlock(env: Env, p: Provider, k: Credential) {
+export async function unlock(
+  env: Env,
+  p: Pick<Provider, 'id' | 'base'>,
+  k: Pick<Credential, 'id' | 'secret'>
+) {
   return unseal(env, k.secret, `${p.id}:${k.id}:${p.base}`);
 }
 async function addKeys(env: Env, p: Provider, data: Form) {

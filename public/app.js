@@ -542,12 +542,32 @@ function addKeys(p) {
     'Добавить'
   );
 }
+function timing(r, attempts) {
+  const first = attempts[0],
+    last = attempts.at(-1);
+  if (first?.offsetMs == null) return '';
+  const items = [['Подготовка', first.offsetMs]];
+  if (attempts.length > 1) items.push(['Предыдущие попытки', last.offsetMs - first.offsetMs]);
+  if (last.firstByteMs != null) items.push(['До первого байта', last.firstByteMs]);
+  if (last.firstTextMs != null)
+    items.push(['До первого текста', last.firstTextMs], ['От текста до конца', last.streamMs]);
+  const rows = items.map(([name, ms]) => [name, `${num(ms)} мс`]);
+  if (r.status === 200 && r.output > 0 && r.duration > 0) {
+    const rate = (ms) =>
+      `${((1000 * r.output) / ms).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ток/с`;
+    rows.push(['За весь запрос', rate(r.duration)]);
+    if (last.streamMs >= 250) rows.push(['После первого текста', '≈ ' + rate(last.streamMs)]);
+  }
+  return `<dl class="route-timing">${rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join('')}</dl><p>Замеры на Worker. Время попытки включает открытие ключа и ожидание заголовков. Скорость рассчитана по выходным токенам провайдера, включая возможные токены рассуждений.</p>`;
+}
 function showRoute(r) {
+  const attempts = JSON.parse(r.attempts);
   dialog(
     'Маршрут запроса',
     `<p>${esc(r.login)} → ${esc(r.model)} · ${esc(r.endpoint)}</p>
      <p>${date(r.started / 1000)} · HTTP ${esc(r.status)} · ${num(r.duration)} мс</p>` +
-      JSON.parse(r.attempts)
+      timing(r, attempts) +
+      attempts
         .map(
           (t) =>
             `<div class="attempt">${cell(t.provider, t.key + ' ••••' + t.hint)}${icon('arrow')}<code>${esc(t.model)}</code>${tag(t.issue || 'HTTP ' + t.status, !t.issue)}<small>${num(t.ms)} мс</small></div>`
