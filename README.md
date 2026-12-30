@@ -1,72 +1,62 @@
-# OpenAPI Template
+# Gazyava API
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/chanfana-openapi-template)
+Шлюз для OpenAI-совместимых клиентов на Cloudflare Workers. Панель на русском языке, аккаунты по одноразовым приглашениям, администратор `tirvox`. Данные хранятся в D1. Интерфейс, шрифты и иллюстрация раздаются из `public/` через Workers Static Assets.
 
-![OpenAPI Template Preview](https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/91076b39-1f5b-46f6-7f14-536a6f183000/public)
+## Локальный запуск
 
-<!-- dash-content-start -->
+Нужны Node.js 24 и npm. Из каталога репозитория:
 
-This is a Cloudflare Worker with OpenAPI 3.1 Auto Generation and Validation using [chanfana](https://github.com/cloudflare/chanfana) and [Hono](https://github.com/honojs/hono).
-
-This is an example project made to be used as a quick start into building OpenAPI compliant Workers that generates the
-`openapi.json` schema automatically from code and validates the incoming request to the defined parameters or request body.
-
-This template includes various endpoints, a D1 database, and integration tests using [Vitest](https://vitest.dev/) as examples. In endpoints, you will find [chanfana D1 AutoEndpoints](https://chanfana.com/endpoints/auto/d1) and a [normal endpoint](https://chanfana.com/endpoints/defining-endpoints) to serve as examples for your projects.
-
-Besides being able to see the OpenAPI schema (openapi.json) in the browser, you can also extract the schema locally no hassle by running this command `npm run schema`.
-
-<!-- dash-content-end -->
-
-> [!IMPORTANT]
-> When using C3 to create this project, select "no" when it asks if you want to deploy. You need to follow this project's [setup steps](https://github.com/cloudflare/templates/tree/main/openapi-template#setup-steps) before deploying.
-
-## Getting Started
-
-Outside of this repo, you can start a new project with this template using [C3](https://developers.cloudflare.com/pages/get-started/c3/) (the `create-cloudflare` CLI):
-
-```bash
-npm create cloudflare@latest -- --template=cloudflare/templates/openapi-template
+```sh
+npm ci
+npm run dev
 ```
 
-A live public deployment of this template is available at [https://openapi-template.templates.workers.dev](https://openapi-template.templates.workers.dev)
+В Windows PowerShell можно использовать `npm.cmd`. Панель: <http://127.0.0.1:8790/>. API: `http://127.0.0.1:8790/v1`. Порт 8787 остаётся свободным для локального MyAPI.
 
-## Setup Steps
+При первом запуске `scripts/init-local.mjs` создаёт `.dev.vars` с двумя случайными значениями, затем Wrangler применяет миграции к **локальной** D1. Если файл уже существует, скрипт его сохраняет. Состояние Wrangler находится в `.wrangler/`.
 
-1. Install the project dependencies with a package manager of your choice:
-   ```bash
-   npm install
-   ```
-2. Create a [D1 database](https://developers.cloudflare.com/d1/get-started/) with the name "openapi-template-db":
-   ```bash
-   npx wrangler d1 create openapi-template-db
-   ```
-   ...and update the `database_id` field in `wrangler.json` with the new database ID.
-3. Run the following db migration to initialize the database (notice the `migrations` directory in this project):
-   ```bash
-   npx wrangler d1 migrations apply DB --remote
-   ```
-4. Deploy the project!
-   ```bash
-   npx wrangler deploy
-   ```
-5. Monitor your worker
-   ```bash
-   npx wrangler tail
-   ```
+1. Нажмите **Первая настройка tirvox**, придумайте пароль от 12 символов и вставьте значение `SETUP_TOKEN` из `.dev.vars` в «Код настройки». Логин `tirvox` зарезервирован, обычное приглашение для него не подходит. После создания владельца повторная активация невозможна.
+2. В **Провайдеры → Добавить** введите название, приоритет, Base URL с префиксом API (например, `https://api.example.com/v1`). Меньший приоритет идёт первым. Укажите ID моделей вручную или оставьте поле пустым для импорта.
+3. Добавьте ключи провайдера, по одному на строку. **Загрузить модели** заменяет список результатом `GET /models`. При ошибке сохраняется предыдущая версия. Можно проверять отдельные ключи, ставить их на паузу, сбрасывать паузу через «Изменить» и задавать псевдонимы с системной инструкцией. Адрес сохранённого провайдера фиксирован: для нового адреса добавьте отдельного провайдера.
+4. В **Пользователи → Пригласить** задайте дневной лимит и передайте код лично. Он действует 7 дней и погашается атомарно с регистрацией. Собственные ключи выдаются в разделе **Ключи API**. Скопировать код или личный ключ можно только сразу после создания.
+5. Пользователь указывает в своём клиенте Base URL из обзора, личный ключ и ID из раздела «Модели». Все приглашённые аккаунты имеют доступ к общему каталогу включённых моделей. Администратор может изменить лимит или отключить аккаунт. При отключении закрываются сеансы и блокируются его ключи; при повторном включении старые неотозванные ключи снова работают.
 
-## Testing
+## Развёртывание в Cloudflare
 
-This template includes integration tests using [Vitest](https://vitest.dev/). To run the tests locally:
+Публикация кода и развёртывание Worker выполняются отдельно. Проверьте настройки автоматических сборок, если репозиторий уже подключён к Cloudflare.
 
-```bash
-npm run test
+1. Выполните `npx wrangler login`. В `wrangler.jsonc` сохранена исходная привязка `DB` к `openapi-template-db`. Проверьте аккаунт и идентификатор базы. Для отдельной установки выполните `npx wrangler d1 create gazyava-db` и замените `database_name` и `database_id`, оставив binding `DB`. Для копии проекта укажите своё имя Worker.
+2. Создайте **два разных** случайных значения по 32 байта в формате base64url без `=`. Сгенерировать одно значение локально можно командой `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Храните их в менеджере паролей. Для рабочей установки используйте отдельные секреты.
+3. Введите их интерактивно через `npx wrangler secret put VAULT_KEY` и `npx wrangler secret put SETUP_TOKEN` для целевого Worker. Если Worker создаётся впервые, Wrangler может запросить подтверждение создания. Также можно указать **Secrets** в разделе Variables and Secrets в Cloudflare.
+4. Выполните `npm test`, затем `npm run deploy`. Скрипт deploy применяет миграции к **удалённой** D1 и публикует Worker. Для Workers Builds задайте ту же команду деплоя. При самостоятельном `wrangler deploy` миграции нужно выполнить отдельно: `npm run migrate`. Исходная миграция `0001` сохранена для совместимости с ранее созданной базой. Таблица `tasks` не используется.
+5. На HTTPS-адресе Worker активируйте `tirvox` кодом рабочей установки. После этого можно удалить `SETUP_TOKEN` через `npx wrangler secret delete SETUP_TOKEN`. Добавьте доверенных провайдеров. Локальная D1 и файлы с настройками Windows не переносятся автоматически.
+
+**Сохраните `VAULT_KEY` отдельно от резервной копии D1.** Поменять или потерять его без миграции означает потерять возможность расшифровать ключи провайдеров и проверить пароли. Для шифрования используется AES-GCM с привязкой к провайдеру и записи. Для паролей — индивидуальная соль, HMAC и PBKDF2-SHA256 (100 000 итераций). Назначения ключей разделены HKDF. Личные ключи, приглашения и идентификаторы сеансов хранятся как SHA-256. Срок сеанса — 7 дней. Вход ограничен по IP. Для публичной установки настройте также правила ограничения частоты в Cloudflare и проверьте CPU-лимит тарифа для входа и крупных запросов.
+
+## API, учёт и ограничения
+
+Передайте личный ключ в `Authorization: Bearer …` или `x-api-key`. Запросы с JSON до 8 МиБ:
+
+| Метод | Путь |
+| --- | --- |
+| GET | `/v1/models` |
+| POST | `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/completions`, `/v1/messages` |
+
+```sh
+curl "$BASE_URL/models" -H "Authorization: Bearer $GAZYAVA_API_KEY"
+curl "$BASE_URL/responses" -H "Authorization: Bearer $GAZYAVA_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"model":"MODEL_ID","input":"Привет","stream":true}'
 ```
 
-Test files are located in the `tests/` directory, with examples demonstrating how to test your endpoints and database interactions.
+`BASE_URL` заканчивается на `/v1`. Замените `MODEL_ID` доступным ID. Ответы JSON и SSE передаются потоком. Провайдер должен поддерживать выбранный путь и Bearer-авторизацию. Преобразования между форматами API нет.
 
-## Project structure
+- Сначала идут включённые провайдеры с точным ID, затем, при отсутствии совпадений, проверяются псевдонимы. Используется наименее недавно задействованный доступный ключ. При ошибках подключения, 401/403, 429 и 5xx ключ временно исключается. До 20 попыток на входящий запрос, ожидание заголовков до 180 секунд за попытку. После начала передачи успешного ответа повторов нет. При обрыве до получения заголовков провайдер уже мог списать средства.
+- Один запрос к модели резервирует одну единицу общего дневного лимита пользователя, включая неуспешный ответ провайдера. Внутренние повторы и `/models` отдельно не тарифицируются. Обнуление в 00:00 UTC. Для владельца лимита нет. Лимит запросов не ограничивает стоимость или количество токенов.
+- Журнал содержит метаданные последних 50 запросов в интерфейсе. Детали попыток видны только владельцу. Тела запросов и ответов не записываются. Почасовая задача удаляет записи старше 30 дней; дневные итоги хранятся отдельно. Статистика токенов зависит от `usage` в JSON до 1 МиБ или строках SSE до 256 КиБ. Прерванные запросы могут остаться без итоговой статистики.
+- Включаемая почасовая синхронизация обрабатывает до 10 провайдеров за запуск, начиная с давно проверенных. Локально Cron запускается вручную через `http://127.0.0.1:8790/cdn-cgi/local/scheduled`.
+- Администратор видит остатки отдельно по ключам: Key Ruo и Xing chi через `/v1/usage`, Krypton через `/api/me`, KKAPI в собственных единицах через `/api/usage/token/`. Автообновление каждые 5 минут на открытой странице балансов. Для остальных есть ссылка на кабинет.
+- Worker обращается к провайдерам по HTTPS напрямую из сети Cloudflare. Локальные прокси и Windows-программы не используются. Проверяйте доступность приватных доменов и ограничения провайдера на адреса дата-центров.
 
-1. Your main router is defined in `src/index.ts`.
-2. Each endpoint has its own file in `src/endpoints/`.
-3. Integration tests are located in the `tests/` directory.
-4. For more information read the [chanfana documentation](https://chanfana.com/), [Hono documentation](https://hono.dev/docs), and [Vitest documentation](https://vitest.dev/guide/).
+## Проверки
+
+`npm test` выполняет TypeScript-проверку, проверяет синтаксис клиента, запускает интеграционные сценарии в Miniflare с изолированной D1 и имитацией внешних API, затем собирает Worker через `wrangler deploy --dry-run`. Рабочие данные и ключи для тестов не нужны.

@@ -1,0 +1,9 @@
+.env*
+.dev.vars*
+data.json
+*.sqlite*
+*.pem
+*.key
+*.exe
+backups/
+bin/
